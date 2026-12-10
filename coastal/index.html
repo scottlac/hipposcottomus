@@ -150,7 +150,8 @@
   <footer>
     <p>
       Tides: <a href="https://tidesandcurrents.noaa.gov/noaatidepredictions.html?id={{.TideStation}}" target="_blank" rel="noopener">NOAA {{.TideStationName}} ({{.TideStation}})</a>
-      {{- if .ObsStation}} · Water temp &amp; live wind: <a href="https://tidesandcurrents.noaa.gov/stationhome.html?id={{.ObsStation}}" target="_blank" rel="noopener">NOAA {{.ObsStationName}}</a>{{end}}
+      {{- if .TempStation}} · Water temp: <a href="https://tidesandcurrents.noaa.gov/stationhome.html?id={{.TempStation}}" target="_blank" rel="noopener">NOAA {{.TempStationName}}</a>{{end}}
+      {{- if .ObsStation}} · {{if not .TempStation}}Water temp, {{end}}live wind &amp; water level: <a href="https://tidesandcurrents.noaa.gov/stationhome.html?id={{.ObsStation}}" target="_blank" rel="noopener">NOAA {{.ObsStationName}}</a>{{end}}
       {{- if .BuoyStation}} · Water temp: <a href="https://www.ndbc.noaa.gov/station_page.php?station={{.BuoyStation}}" target="_blank" rel="noopener">NDBC {{.BuoyStationName}} ({{.BuoyStation}})</a>{{end}}
       · Weather: <a href="https://weather.gov" target="_blank" rel="noopener">NWS</a>
       · Marine: <a href="{{.MarineURL}}" target="_blank" rel="noopener">NDBC {{.MarineProduct}}</a>
