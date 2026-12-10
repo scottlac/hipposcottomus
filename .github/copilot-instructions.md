@@ -47,7 +47,8 @@
 - **Lake Minneola water temperature:** *Estimated* from a 7-day trailing mean of NWS air temperature via Open-Meteo's archive (5-year backfill, ~5-day lag) and forecast (`past_days=92`, covers the lag + today) endpoints. No nearby USGS station — including the obvious Palatlakaha River outflow gauges — reports water temperature. The estimate is good to ~±3 °F for a ~10 ft-deep subtropical lake; the card shows "(est.)" and the blurb prompt is written to never quote the number verbatim.
 - **NWS Weather:** `api.weather.gov` (air temp, wind, forecast)
 - **FTL Tides:** NOAA CO-OPS station `8722939` (hi-lo only — cosine-interpolated into smooth curve)
-- **FTL Water Temp & Wind:** NOAA CO-OPS South Port Everglades `8722956` (about 2 mi from Bahia Mar)
+- **FTL Wind & Water Level:** NOAA CO-OPS South Port Everglades `8722956` (about 2 mi from Bahia Mar)
+- **FTL Water Temp:** NOAA CO-OPS Virginia Key `8723214` (`TempStation`). South Port Everglades' own temperature sensor reads 80–100°F with 10–15°F daily swings, so it isn't used. `checkWaterTemp` rejects anything outside 28–95°F from any source
 - **Key Biscayne:** tides `8723251` (Coral Shoal, Biscayne Channel), water temp & wind from Virginia Key `8723214`, marine zones `AMZ630` + `AMZ651` in `FZUS52.KMFL`
 - **Key Largo:** tides `8723651` (Largo Sound), water temp from NDBC `BWSF1` (Blackwater Sound), marine zones `GMZ042` + `GMZ052` + `GMZ031` (Florida Bay) in `FZUS52.KKEY`
 - **North Topsail Beach:** tides `8657419` (Ocean City Beach fishing pier), water temp, wind and water level from Wrightsville Beach `8658163` (~28 mi SW), marine zone `AMZ158` in `FZUS52.KMHX` (synopsis `AMZ100`)

@@ -229,6 +229,20 @@ func TestAlertsFromResponse(t *testing.T) {
 	}
 }
 
+func TestCheckWaterTemp(t *testing.T) {
+	for _, f := range []float64{28, 61.5, 81.7, 95} {
+		if err := checkWaterTemp(f); err != nil {
+			t.Errorf("%.1f°F rejected: %v", f, err)
+		}
+	}
+	// 98.1°F is what South Port Everglades reported on 10 Dec 2026.
+	for _, f := range []float64{98.1, 27.9, -999} {
+		if checkWaterTemp(f) == nil {
+			t.Errorf("%.1f°F accepted", f)
+		}
+	}
+}
+
 // ── NDBC water temperature ──────────────────────────────────────
 
 func TestParseNDBCWaterTemp(t *testing.T) {
@@ -507,6 +521,9 @@ func TestCoastalLocations_Config(t *testing.T) {
 		}
 		if loc.TideStation == "" || len(loc.MarineZones) == 0 || loc.About == "" {
 			t.Errorf("%s: missing tide station, marine zones or About text", loc.Key)
+		}
+		if loc.TempStation != "" && loc.ObsStation == "" {
+			t.Errorf("%s: TempStation only overrides ObsStation's water temperature; set ObsStation too", loc.Key)
 		}
 		if (loc.ObsStation == "") == (loc.BuoyStation == "") {
 			t.Errorf("%s: set exactly one of ObsStation / BuoyStation for water temperature", loc.Key)

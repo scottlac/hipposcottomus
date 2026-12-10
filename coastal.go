@@ -146,6 +146,11 @@ type coastalLocation struct {
 	ObsStation     string
 	ObsStationName string
 
+	// CO-OPS station used for water temperature instead of ObsStation, where
+	// ObsStation's sensor doesn't represent open water.
+	TempStation     string
+	TempStationName string
+
 	// NDBC station used for water temperature when ObsStation is empty.
 	BuoyStation     string
 	BuoyStationName string
@@ -198,12 +203,18 @@ var coastalLocations = []*coastalLocation{
 		TideStationName: "Bahia Mar Yacht Club",
 		ObsStation:      "8722956",
 		ObsStationName:  "South Port Everglades",
+		// South Port Everglades' water temperature sensor reads 80–100°F with
+		// 10–15°F daily swings (seen Nov–Dec 2026) while the ocean is about
+		// 80°F, so it's measuring something other than open water. Its wind
+		// and water level agree with Virginia Key and are kept.
+		TempStation:     "8723214",
+		TempStationName: "Virginia Key",
 		MarineProduct:   "FZUS52.KMFL",
 		MarineSynopsis:  "AMZ600",
 		MarineZones: []marineZoneConfig{
 			{Zone: "AMZ651", Name: "Atlantic — Deerfield Beach to Ocean Reef, out 20 NM"},
 		},
-		About: `Fort Lauderdale, FL. Tide predictions are for Bahia Mar Yacht Club on the Intracoastal Waterway just inside Port Everglades Inlet; water temperature and live wind come from the South Port Everglades station about two miles south. Boats here run the Intracoastal and New River, and go out Port Everglades Inlet or Hillsboro Inlet into the Atlantic, where the Gulf Stream is often only a few miles offshore. Tidal range is roughly 2–3 ft. Current runs hard through the inlets, and an outgoing (falling) tide against onshore easterly wind stacks up steep seas at the inlet mouth. The marine forecast zone is the Atlantic coastal waters from Deerfield Beach to Ocean Reef out 20 NM.`,
+		About: `Fort Lauderdale, FL. Tide predictions are for Bahia Mar Yacht Club on the Intracoastal Waterway just inside Port Everglades Inlet; live wind and observed water level come from the South Port Everglades station about two miles south, and water temperature from Virginia Key, about 25 miles south on Biscayne Bay's ocean side. Boats here run the Intracoastal and New River, and go out Port Everglades Inlet or Hillsboro Inlet into the Atlantic, where the Gulf Stream is often only a few miles offshore. Tidal range is roughly 2–3 ft. Current runs hard through the inlets, and an outgoing (falling) tide against onshore easterly wind stacks up steep seas at the inlet mouth. The marine forecast zone is the Atlantic coastal waters from Deerfield Beach to Ocean Reef out 20 NM.`,
 		trackLabels: map[string]string{
 			"NOAA-Tides":     "NOAA-Tides",
 			"NOAA-WaterTemp": "NOAA-WaterTemp",
@@ -534,6 +545,16 @@ func parseNDBCWaterTemp(text string) (float64, time.Time, error) {
 	return 0, time.Time{}, fmt.Errorf("no water temperature readings")
 }
 
+// checkWaterTemp rejects readings no coastal water reaches. It is a backstop
+// for a broken or badly placed sensor, not a quality check: anything in range
+// passes.
+func checkWaterTemp(f float64) error {
+	if f < 28 || f > 95 {
+		return fmt.Errorf("implausible water temperature %.1f°F", f)
+	}
+	return nil
+}
+
 func fetchNDBCWaterTemp(station string) (float64, time.Time, error) {
 	req, err := http.NewRequest("GET", fmt.Sprintf(ndbcRealtimeURLFmt, station), nil)
 	if err != nil {
@@ -572,15 +593,25 @@ func (loc *coastalLocation) updateObservations() {
 		err    error
 	)
 	switch {
-	case loc.ObsStation != "":
+	case loc.TempStation != "" || loc.ObsStation != "":
+		station, name := loc.ObsStation, loc.ObsStationName
+		if loc.TempStation != "" {
+			station, name = loc.TempStation, loc.TempStationName
+		}
 		var obs coopsObs
-		obs, tempAt, err = fetchCOOPSLatest(loc.ObsStation, "water_temperature")
+		obs, tempAt, err = fetchCOOPSLatest(station, "water_temperature")
 		if err == nil {
 			temp, err = strconv.ParseFloat(obs.V, 64)
 		}
-		source = loc.ObsStationName
+		if err == nil {
+			err = checkWaterTemp(temp)
+		}
+		source = name
 	case loc.BuoyStation != "":
 		temp, tempAt, err = fetchNDBCWaterTemp(loc.BuoyStation)
+		if err == nil {
+			err = checkWaterTemp(temp)
+		}
 		source = loc.BuoyStationName
 	default:
 		return
@@ -1185,6 +1216,7 @@ func (loc *coastalLocation) renderIndex(tmpl *template.Template) ([]byte, error)
 		TideStation, TideStationName           string
 		MarineProduct, MarineURL               string
 		ObsStation, ObsStationName             string
+		TempStation, TempStationName           string
 		BuoyStation, BuoyStationName, BlurbTag string
 		Others                                 []link
 	}{
@@ -1193,6 +1225,7 @@ func (loc *coastalLocation) renderIndex(tmpl *template.Template) ([]byte, error)
 		TideStation: loc.TideStation, TideStationName: loc.TideStationName,
 		MarineProduct: loc.MarineProduct, MarineURL: marineURL,
 		ObsStation: loc.ObsStation, ObsStationName: loc.ObsStationName,
+		TempStation: loc.TempStation, TempStationName: loc.TempStationName,
 		BuoyStation: loc.BuoyStation, BuoyStationName: loc.BuoyStationName,
 		BlurbTag: blurbModelDisplay,
 		Others:   others,
