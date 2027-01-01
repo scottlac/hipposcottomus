@@ -417,6 +417,15 @@ func computeMoonInfo(now time.Time, lat, lon float64) MoonInfo {
 
 // ── ISS passes ──────────────────────────────────────────────────
 
+const (
+	earthRadiusKm  = 6378.137
+	minPassAlt     = 10.0             // degrees; lower than this is lost in trees and haze
+	minVisiblePass = 30 * time.Second // shorter glimpses aren't worth going outside for
+	passStep       = 5 * time.Second
+)
+
+// ISSPass is the part of a pass that can be seen: the station high enough and
+// in sunlight, against a dark sky. All times and angles describe that part.
 type ISSPass struct {
 	Start      time.Time `json:"start"`
 	Peak       time.Time `json:"peak"`
@@ -427,11 +436,54 @@ type ISSPass struct {
 	DurationS  int       `json:"durationSec"`
 }
 
-func issLookAngles(sat satellite.Satellite, t time.Time, obs satellite.LatLong) satellite.LookAngles {
+// issAt returns the station's position (km from Earth's centre) at t, and the
+// direction in which an observer has to look for it.
+func issAt(sat satellite.Satellite, t time.Time, obs satellite.LatLong) (satellite.Vector3, satellite.LookAngles) {
 	u := t.UTC()
 	pos, _ := satellite.Propagate(sat, u.Year(), int(u.Month()), u.Day(), u.Hour(), u.Minute(), u.Second())
 	jd := satellite.JDay(u.Year(), int(u.Month()), u.Day(), u.Hour(), u.Minute(), u.Second())
-	return satellite.ECIToLookAngles(pos, obs, 0.0, jd)
+	return pos, satellite.ECIToLookAngles(pos, obs, 0.0, jd)
+}
+
+// sunlit reports whether a satellite at pos is outside Earth's shadow. The
+// station gives off no light of its own, so in shadow it can't be seen however
+// high it passes. The shadow is treated as a cylinder, which at the station's
+// height is within a few seconds of the real edge.
+func sunlit(pos satellite.Vector3, t time.Time) bool {
+	ra, dec, _ := sunPosition(julianDate(t))
+	sx, sy, sz := math.Cos(dec)*math.Cos(ra), math.Cos(dec)*math.Sin(ra), math.Sin(dec)
+	toSun := pos.X*sx + pos.Y*sy + pos.Z*sz
+	if toSun >= 0 {
+		return true // on the day side of Earth
+	}
+	x, y, z := pos.X-toSun*sx, pos.Y-toSun*sy, pos.Z-toSun*sz
+	return math.Sqrt(x*x+y*y+z*z) > earthRadiusKm
+}
+
+// visiblePart narrows a pass, given as the time the station is above the
+// horizon, to the part that can be seen. Returns ok=false if there is none.
+func visiblePart(sat satellite.Satellite, rise, set time.Time, lat, lon float64) (ISSPass, bool) {
+	obs := satellite.LatLong{Latitude: deg2rad(lat), Longitude: deg2rad(lon)}
+	var p ISSPass
+	for t := rise; t.Before(set); t = t.Add(passStep) {
+		pos, la := issAt(sat, t, obs)
+		alt, az := rad2deg(la.El), rad2deg(la.Az)
+		if alt < minPassAlt || !sunlit(pos, t) || sunAltitude(t, lat, lon) >= civilTwiAlt {
+			if !p.Start.IsZero() {
+				break
+			}
+			continue
+		}
+		if p.Start.IsZero() {
+			p.Start, p.StartAzDeg = t, az
+		}
+		if alt > p.PeakAltDeg {
+			p.Peak, p.PeakAltDeg = t, alt
+		}
+		p.End, p.EndAzDeg = t, az
+	}
+	p.DurationS = int(p.End.Sub(p.Start).Seconds())
+	return p, p.End.Sub(p.Start) >= minVisiblePass
 }
 
 func computeISSPasses(now time.Time, lat, lon float64, horizonHours int, maxPasses int) []ISSPass {
@@ -447,47 +499,20 @@ func computeISSPasses(now time.Time, lat, lon float64, horizonHours int, maxPass
 	var passes []ISSPass
 
 	inPass := false
-	var startT, peakT time.Time
-	var startAz, peakAlt float64
+	var rise time.Time
 	end := now.Add(time.Duration(horizonHours) * time.Hour)
-	for t := now; t.Before(end); t = t.Add(step) {
-		la := issLookAngles(*sat, t, obs)
-		elDeg := rad2deg(la.El)
-		azDeg := rad2deg(la.Az)
-
-		if !inPass && elDeg > 0 {
-			inPass = true
-			startT = t
-			startAz = azDeg
-			peakT = t
-			peakAlt = elDeg
-		} else if inPass {
-			if elDeg > peakAlt {
-				peakAlt = elDeg
-				peakT = t
-			}
-			if elDeg <= 0 {
-				inPass = false
-				endT := t
-				endAz := azDeg
-				sunEl := sunAltitude(peakT, lat, lon)
-				visible := sunEl < civilTwiAlt && peakAlt > 10.0
-				if visible {
-					passes = append(passes, ISSPass{
-						Start:      startT,
-						Peak:       peakT,
-						End:        endT,
-						PeakAltDeg: peakAlt,
-						StartAzDeg: startAz,
-						EndAzDeg:   endAz,
-						DurationS:  int(endT.Sub(startT).Seconds()),
-					})
-					if len(passes) >= maxPasses {
-						return passes
-					}
-				}
+	for t := now; t.Before(end) && len(passes) < maxPasses; t = t.Add(step) {
+		_, la := issAt(*sat, t, obs)
+		up := la.El > 0
+		if up && !inPass {
+			rise = t
+		}
+		if !up && inPass {
+			if p, ok := visiblePart(*sat, rise, t, lat, lon); ok {
+				passes = append(passes, p)
 			}
 		}
+		inPass = up
 	}
 	return passes
 }
