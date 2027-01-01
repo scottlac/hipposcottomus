@@ -27,12 +27,12 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
-  <link rel="stylesheet" href="style.css?v=2" />
+  <link rel="stylesheet" href="style.css?v=3" />
 </head>
 <body>
   <header>
     <h1>🚤 Lake Gaston Dashboard</h1>
-    <p class="subtitle">Live water conditions · Updated every 15 min</p>
+    <p class="subtitle">River temperature every 15 min · Lake level daily</p>
   </header>
 
   <main>
@@ -44,13 +44,14 @@
           <span class="card__label">Water Temperature</span>
           <span class="card__value" id="currentTemp">—</span>
           <span class="card__unit">°F</span>
+          <span class="card__absolute">Roanoke River at Halifax</span>
         </div>
         <div class="card__updated" id="tempUpdated"></div>
       </div>
       <div class="card card--level">
         <div class="card__icon">📏</div>
         <div class="card__body">
-          <span class="card__label">Water Level (vs. full pool)</span>
+          <span class="card__label">Expected Water Level (vs. full pool)</span>
           <span class="card__value" id="currentLevel">—</span>
           <span class="card__unit">ft</span>
           <span class="card__absolute" id="absoluteLevel"></span>
@@ -107,7 +108,7 @@
         <canvas id="tempChart"></canvas>
       </div>
       <div class="chart-container">
-        <h2>Water Level History (relative to full pool: 200 ft)</h2>
+        <h2>Expected Water Level History (relative to full pool: 200 ft)</h2>
         <div class="chart-controls">
           <div class="range-buttons" id="rangeButtons">
             <button data-range="7" class="range-btn">1W</button>
@@ -121,7 +122,7 @@
         <canvas id="levelChart"></canvas>
       </div>
       <div class="chart-container">
-        <h2>Water Temperature History</h2>
+        <h2>Water Temperature History (Roanoke River at Halifax)</h2>
         <div class="chart-controls">
           <div class="range-buttons" id="tempRangeButtons">
             <button data-range="7" class="range-btn">1W</button>
@@ -143,15 +144,16 @@
 
   <footer>
     <p>
-      Data source:
-      <a href="https://waterdata.usgs.gov/monitoring-location/USGS-02079785/" target="_blank" rel="noopener">
-        USGS — Lake Gaston (Roanoke River) Near Elams, NC
-      </a>
+      Water level:
+      <a href="https://www.dominionenergy.com/about/lakes-and-recreation/lake-gaston-and-roanoke-rapids-lake-nc/lake-gaston-water-levels" target="_blank" rel="noopener">Dominion Energy</a> (expected for the day)
+      · Water temperature:
+      <a href="https://waterdata.usgs.gov/monitoring-location/USGS-0208062765/" target="_blank" rel="noopener">USGS gauge on the Roanoke River at Halifax, NC</a>,
+      downstream of the lake
       · <a href="/metrics">Prometheus Metrics</a>
     </p>
   </footer>
 
-  <script src="app.js?v=2"></script>
+  <script src="app.js?v=3"></script>
   <script>
     try {
       navigator.sendBeacon(

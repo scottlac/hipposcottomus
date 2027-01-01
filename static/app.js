@@ -44,6 +44,169 @@ const nowLinePlugin = {
   },
 };
 
+// ===== Empty-chart message plugin =====
+// Tells a source with no recent readings apart from a broken page.
+const emptyTextPlugin = {
+  id: "emptyText",
+  afterDraw(chart) {
+    if (!chart.$emptyText) return;
+    const { ctx, chartArea } = chart;
+    ctx.save();
+    ctx.font = "13px sans-serif";
+    ctx.fillStyle = "#94a3b8";
+    ctx.textAlign = "center";
+    ctx.fillText(
+      chart.$emptyText,
+      (chartArea.left + chartArea.right) / 2,
+      (chartArea.top + chartArea.bottom) / 2
+    );
+    ctx.restore();
+  },
+};
+
+// ===== Dates =====
+// Readings are dated "YYYY-MM-DD", so dates compare as plain text.
+function isoDate(d) {
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function shiftYears(date, years) {
+  return `${parseInt(date.slice(0, 4)) + years}${date.slice(4)}`;
+}
+
+// A gap of a few days is normal: the Corps report skips weekends and holidays.
+const OLD_READING_DAYS = 5;
+
+function daysOld(date) {
+  return Math.round((Date.parse(isoDate(new Date())) - Date.parse(date)) / 86_400_000);
+}
+
+function showReadingDate(id, date) {
+  const el = document.getElementById(id);
+  const age = daysOld(date);
+  const old = age > OLD_READING_DAYS;
+  el.textContent = old ? `${date} · ${age} days old` : date;
+  el.classList.toggle("card__updated--old", old);
+}
+
+// ===== History charts: date ranges and year comparison =====
+// A range button covers the last `days` days. Picking another year covers the
+// same days of that year. The range can start in the previous calendar year,
+// so whole dates are shifted rather than matched on year or month.
+function rangeWindow(days, year) {
+  const now = new Date();
+  const from = new Date(now);
+  from.setDate(from.getDate() - days);
+  const shift = year - now.getFullYear();
+  return {
+    start: shiftYears(isoDate(from), shift),
+    end: shiftYears(isoDate(now), shift),
+    shift,
+  };
+}
+
+// "2026", or "2025–26" when the range runs across New Year.
+function rangeLabel(range, year) {
+  if (range === "all") return String(year);
+  const { start, end } = rangeWindow(range, year);
+  const from = start.slice(0, 4);
+  return from === end.slice(0, 4) ? from : `${from}–${end.slice(2, 4)}`;
+}
+
+function drawHistory(chart, buttonsId, points, range, years, colors, pointRadius) {
+  const currentYear = new Date().getFullYear();
+  const xAxis = chart.options.scales.x;
+  let datasets = [];
+
+  if (range === "all") {
+    // Single chronological line, ignore year selection
+    xAxis.suggestedMin = xAxis.suggestedMax = undefined;
+    datasets.push({
+      label: "All Data",
+      borderColor: colors._current.border,
+      backgroundColor: colors._current.bg,
+      fill: true,
+      tension: 0.3,
+      pointRadius: 0,
+      data: points.map((p) => ({ x: p.date, y: p.value })),
+    });
+  } else {
+    // Span the whole range even where readings are missing.
+    const { start, end } = rangeWindow(range, currentYear);
+    xAxis.suggestedMin = start;
+    xAxis.suggestedMax = end;
+
+    let paletteIdx = 0;
+    for (const year of [...years].sort()) {
+      const isCurrent = year === currentYear;
+      const win = rangeWindow(range, year);
+      const data = points
+        .filter((p) => p.date >= win.start && (isCurrent || p.date <= win.end))
+        // Feb 29 has no matching day in most other years.
+        .filter((p) => isCurrent || !p.date.endsWith("-02-29"))
+        .map((p) => ({ x: shiftYears(p.date, -win.shift), y: p.value }));
+      if (!data.length) continue;
+
+      const c = isCurrent
+        ? colors._current
+        : colors._palette[paletteIdx++ % colors._palette.length];
+
+      datasets.push({
+        label: rangeLabel(range, year),
+        borderColor: c.border,
+        backgroundColor: isCurrent ? c.bg : "transparent",
+        fill: isCurrent,
+        tension: 0.3,
+        pointRadius: isCurrent && data.length <= 100 ? pointRadius : 0,
+        borderDash: isCurrent ? [] : [5, 3],
+        borderWidth: isCurrent ? 2 : 1.5,
+        data,
+      });
+    }
+  }
+
+  chart.data.datasets = datasets;
+  if (!points.length) chart.$emptyText = "No readings yet";
+  else chart.$emptyText = datasets.length ? "" : "No readings for these dates";
+  chart.update("none");
+
+  document.querySelectorAll(`#${buttonsId} .overlay-btn`).forEach((btn) => {
+    btn.textContent = rangeLabel(range, parseInt(btn.dataset.year));
+  });
+}
+
+// Build year selector buttons. The current year is always offered and starts
+// selected, even before its first reading. drawHistory fills in the text.
+function buildYearButtons(buttonsId, points, selected, redraw) {
+  const currentYear = new Date().getFullYear();
+  const years = new Set(points.map((p) => parseInt(p.date.slice(0, 4))));
+  years.add(currentYear);
+
+  const container = document.getElementById(buttonsId);
+  container.innerHTML = "";
+  selected.clear();
+  selected.add(currentYear);
+
+  for (const year of [...years].sort()) {
+    const btn = document.createElement("button");
+    btn.className = "overlay-btn" + (year === currentYear ? " active" : "");
+    btn.dataset.year = year;
+    btn.addEventListener("click", () => {
+      if (selected.has(year)) {
+        // Don't allow deselecting the last year
+        if (selected.size <= 1) return;
+        selected.delete(year);
+      } else {
+        selected.add(year);
+      }
+      btn.classList.toggle("active", selected.has(year));
+      redraw();
+    });
+    container.appendChild(btn);
+  }
+}
+
 // ===== Temperature Chart (water temp reference + air forecast overlay) =====
 const tempChart = new Chart(document.getElementById("tempChart"), {
   type: "line",
@@ -104,6 +267,7 @@ const tempChart = new Chart(document.getElementById("tempChart"), {
 // ===== Water Temperature History Chart =====
 const waterTempChart = new Chart(document.getElementById("waterTempChart"), {
   type: "line",
+  plugins: [emptyTextPlugin],
   data: {
     datasets: [
       {
@@ -170,105 +334,10 @@ let _tempRange = 30;
 let _selectedTempYears = new Set();
 
 function updateTempHistoryChart() {
-  const now = new Date();
-  const currentYear = now.getFullYear();
-
-  if (_tempRange === "all") {
-    waterTempChart.data.datasets = [
-      {
-        label: "All Data",
-        borderColor: "#fb923c",
-        backgroundColor: "rgba(251,146,60,0.1)",
-        fill: true,
-        tension: 0.3,
-        pointRadius: 0,
-        data: _allTempData.map((p) => ({ x: p.date, y: p.value })),
-      },
-    ];
-    waterTempChart.update("none");
-    return;
-  }
-
-  const endMD = now.toISOString().slice(5, 10);
-  const cutoff = new Date(now);
-  cutoff.setDate(cutoff.getDate() - _tempRange);
-  const startMD = cutoff.toISOString().slice(5, 10);
-  const rangeWraps = startMD > endMD;
-  // For a 1Y+ range the start and end month-day land on the same day, which
-  // would collapse the window to that single day. Skip the MD filter and let
-  // the per-year filter handle scope.
-  const fullYear = _tempRange >= 365;
-
-  function inRange(md) {
-    if (fullYear) return true;
-    if (rangeWraps) return md >= startMD || md <= endMD;
-    return md >= startMD && md <= endMD;
-  }
-
-  const datasets = [];
-  let paletteIdx = 0;
-
-  for (const year of [..._selectedTempYears].sort()) {
-    const yearData = _allTempData.filter((p) => {
-      if (!p.date.startsWith(String(year))) return false;
-      return inRange(p.date.slice(5, 10));
-    });
-    if (!yearData.length) continue;
-
-    const shifted = yearData.map((p) => ({
-      x: String(currentYear) + p.date.slice(4),
-      y: p.value,
-    }));
-
-    const isCurrent = year === currentYear;
-    const colors = isCurrent
-      ? TEMP_YEAR_COLORS._current
-      : TEMP_YEAR_COLORS._palette[paletteIdx++ % TEMP_YEAR_COLORS._palette.length];
-
-    datasets.push({
-      label: String(year),
-      borderColor: colors.border,
-      backgroundColor: isCurrent ? colors.bg : "transparent",
-      fill: isCurrent,
-      tension: 0.3,
-      pointRadius: shifted.length > 100 ? 0 : (isCurrent ? 3 : 0),
-      borderDash: isCurrent ? [] : [5, 3],
-      borderWidth: isCurrent ? 2 : 1.5,
-      data: shifted,
-    });
-  }
-
-  waterTempChart.data.datasets = datasets;
-  waterTempChart.update("none");
-}
-
-function buildTempOverlayButtons() {
-  const years = [...new Set(_allTempData.map((p) => parseInt(p.date.slice(0, 4))))].sort();
-  const currentYear = new Date().getFullYear();
-  const container = document.getElementById("tempOverlayButtons");
-  container.innerHTML = "";
-
-  _selectedTempYears.clear();
-  _selectedTempYears.add(currentYear);
-
-  for (const year of years) {
-    const btn = document.createElement("button");
-    btn.className = "overlay-btn" + (year === currentYear ? " active" : "");
-    btn.textContent = year;
-    btn.dataset.year = year;
-    btn.addEventListener("click", () => {
-      if (_selectedTempYears.has(year)) {
-        if (_selectedTempYears.size <= 1) return;
-        _selectedTempYears.delete(year);
-        btn.classList.remove("active");
-      } else {
-        _selectedTempYears.add(year);
-        btn.classList.add("active");
-      }
-      updateTempHistoryChart();
-    });
-    container.appendChild(btn);
-  }
+  drawHistory(
+    waterTempChart, "tempOverlayButtons", _allTempData,
+    _tempRange, _selectedTempYears, TEMP_YEAR_COLORS, 3
+  );
 }
 
 document.querySelectorAll("#tempRangeButtons .range-btn").forEach((btn) => {
@@ -332,6 +401,7 @@ const windChart = new Chart(document.getElementById("windChart"), {
 // ===== Water Level Chart =====
 const levelChart = new Chart(document.getElementById("levelChart"), {
   type: "line",
+  plugins: [emptyTextPlugin],
   data: {
     datasets: [
       {
@@ -402,116 +472,14 @@ let _levelRange = 30;        // days, or "all"
 let _selectedYears = new Set(); // years to display; current year added by default
 
 function updateLevelChart() {
-  const now = new Date();
-  const currentYear = now.getFullYear();
-
-  // "All" mode: single chronological line, ignore year selection
-  if (_levelRange === "all") {
-    levelChart.data.datasets = [
-      {
-        label: "All Data",
-        borderColor: "#38bdf8",
-        backgroundColor: "rgba(56,189,248,0.1)",
-        fill: true,
-        tension: 0.3,
-        pointRadius: 0,
-        data: _allLevelData.map((p) => ({
-          x: p.date,
-          y: +(p.value - FULL_POOL).toFixed(2),
-        })),
-      },
-    ];
-    levelChart.update("none");
-    return;
-  }
-
-  // Determine the month-day window: today back N days
-  const endMD = now.toISOString().slice(5, 10);   // "04-19"
-  const cutoff = new Date(now);
-  cutoff.setDate(cutoff.getDate() - _levelRange);
-  const startMD = cutoff.toISOString().slice(5, 10); // e.g. "03-20"
-  const rangeWraps = startMD > endMD; // crosses year boundary (e.g. Dec→Jan)
-  // For a 1Y+ range the start and end month-day land on the same day, which
-  // would collapse the window to that single day. Skip the MD filter and let
-  // the per-year filter handle scope.
-  const fullYear = _levelRange >= 365;
-
-  function inRange(md) {
-    if (fullYear) return true;
-    if (rangeWraps) return md >= startMD || md <= endMD;
-    return md >= startMD && md <= endMD;
-  }
-
-  // Build one dataset per selected year, all shifted to current year
-  const datasets = [];
-  const sortedYears = [..._selectedYears].sort();
-  let paletteIdx = 0;
-
-  for (const year of sortedYears) {
-    const yearData = _allLevelData.filter((p) => {
-      if (!p.date.startsWith(String(year))) return false;
-      return inRange(p.date.slice(5, 10));
-    });
-    if (!yearData.length) continue;
-
-    // Shift dates to current year for alignment
-    const shifted = yearData.map((p) => ({
-      x: String(currentYear) + p.date.slice(4),
-      y: +(p.value - FULL_POOL).toFixed(2),
-    }));
-
-    const isCurrent = year === currentYear;
-    const colors = isCurrent
-      ? LEVEL_YEAR_COLORS._current
-      : LEVEL_YEAR_COLORS._palette[paletteIdx++ % LEVEL_YEAR_COLORS._palette.length];
-
-    datasets.push({
-      label: String(year),
-      borderColor: colors.border,
-      backgroundColor: isCurrent ? colors.bg : "transparent",
-      fill: isCurrent,
-      tension: 0.3,
-      pointRadius: shifted.length > 100 ? 0 : (isCurrent ? 2 : 0),
-      borderDash: isCurrent ? [] : [5, 3],
-      borderWidth: isCurrent ? 2 : 1.5,
-      data: shifted,
-    });
-  }
-
-  levelChart.data.datasets = datasets;
-  levelChart.update("none");
-}
-
-// Build year selector buttons (all years including current)
-function buildOverlayButtons() {
-  const years = [...new Set(_allLevelData.map((p) => parseInt(p.date.slice(0, 4))))].sort();
-  const currentYear = new Date().getFullYear();
-  const container = document.getElementById("overlayButtons");
-  container.innerHTML = "";
-
-  // Default: only current year selected
-  _selectedYears.clear();
-  _selectedYears.add(currentYear);
-
-  for (const year of years) {
-    const btn = document.createElement("button");
-    btn.className = "overlay-btn" + (year === currentYear ? " active" : "");
-    btn.textContent = year;
-    btn.dataset.year = year;
-    btn.addEventListener("click", () => {
-      if (_selectedYears.has(year)) {
-        // Don't allow deselecting the last year
-        if (_selectedYears.size <= 1) return;
-        _selectedYears.delete(year);
-        btn.classList.remove("active");
-      } else {
-        _selectedYears.add(year);
-        btn.classList.add("active");
-      }
-      updateLevelChart();
-    });
-    container.appendChild(btn);
-  }
+  const vsFullPool = _allLevelData.map((p) => ({
+    date: p.date,
+    value: +(p.value - FULL_POOL).toFixed(2),
+  }));
+  drawHistory(
+    levelChart, "overlayButtons", vsFullPool,
+    _levelRange, _selectedYears, LEVEL_YEAR_COLORS, 2
+  );
 }
 
 // Range button handlers
@@ -537,7 +505,7 @@ async function fetchCurrent() {
     if (data.temperature) {
       document.getElementById("currentTemp").textContent =
         data.temperature.value.toFixed(1);
-      document.getElementById("tempUpdated").textContent = data.temperature.date;
+      showReadingDate("tempUpdated", data.temperature.date);
     }
 
     if (data.waterLevel) {
@@ -548,7 +516,7 @@ async function fetchCurrent() {
         `${sign}${delta.toFixed(2)}`;
       document.getElementById("absoluteLevel").textContent =
         `Elevation: ${abs.toFixed(2)} ft`;
-      document.getElementById("levelUpdated").textContent = data.waterLevel.date;
+      showReadingDate("levelUpdated", data.waterLevel.date);
     }
   } catch (err) {
     console.error("Failed to fetch current data:", err);
@@ -562,22 +530,22 @@ async function fetchHistory() {
 
     if (data.temperature) {
       _allTempData = data.temperature;
-      if (!_tempOverlayButtonsBuilt) {
-        buildTempOverlayButtons();
+      if (!_tempOverlayButtonsBuilt && _allTempData.length) {
+        buildYearButtons("tempOverlayButtons", _allTempData, _selectedTempYears, updateTempHistoryChart);
         _tempOverlayButtonsBuilt = true;
       }
       updateTempHistoryChart();
 
       // Store latest water temp for use in the forecast temp chart.
       if (data.temperature.length > 0) {
-        window._latestWaterTemp = data.temperature[data.temperature.length - 1].value;
+        window._latestWaterTemp = data.temperature[data.temperature.length - 1];
       }
     }
 
     if (data.waterLevel) {
       _allLevelData = data.waterLevel;
-      if (!_overlayButtonsBuilt) {
-        buildOverlayButtons();
+      if (!_overlayButtonsBuilt && _allLevelData.length) {
+        buildYearButtons("overlayButtons", _allLevelData, _selectedYears, updateLevelChart);
         _overlayButtonsBuilt = true;
       }
       updateLevelChart();
@@ -588,18 +556,30 @@ async function fetchHistory() {
 }
 
 // ===== Weather =====
-const WEATHER_ICONS = {
-  Sunny: "☀️", "Mostly Sunny": "🌤️", "Partly Sunny": "⛅",
-  "Mostly Cloudy": "🌥️", Cloudy: "☁️", "Partly Cloudy": "⛅",
-  "Mostly Clear": "🌙", Clear: "🌙",
-  Rain: "🌧️", "Light Rain": "🌦️", "Chance Rain Showers": "🌦️",
-  "Rain Showers": "🌧️", "Showers And Thunderstorms": "⛈️",
-  Thunderstorms: "⛈️", Snow: "🌨️", Fog: "🌫️", Windy: "💨",
-};
+// Worst weather first, because the first match wins. Sky cover comes last,
+// with "mostly sunny" ahead of "sunny".
+const WEATHER_ICONS = [
+  [/hurricane|tropical storm/, "🌀"],
+  [/thunder|t-storm/, "⛈️"],
+  [/snow|sleet|flurries|blizzard|wintry|\bice\b|freezing (rain|drizzle|spray)/, "🌨️"],
+  [/^(?!.*(chance|light|isolated|scattered)).*(rain|showers)/, "🌧️"],
+  [/rain|showers|drizzle/, "🌦️"],
+  [/fog|haze|smoke/, "🌫️"],
+  [/mostly cloudy/, "🌥️"],
+  [/partly (cloudy|sunny)/, "⛅"],
+  [/mostly sunny/, "🌤️"],
+  [/cloudy/, "☁️"],
+  [/sunny/, "☀️"],
+  [/clear/, "🌙"],
+  [/wind|breezy/, "💨"],
+];
 
+// NWS joins two halves of a day with "then". Each half is matched on its own,
+// so a slight chance of rain in one doesn't soften steady rain in the other.
 function weatherIcon(desc) {
-  for (const [key, icon] of Object.entries(WEATHER_ICONS)) {
-    if (desc.toLowerCase().includes(key.toLowerCase())) return icon;
+  const parts = desc.toLowerCase().split(" then ");
+  for (const [pattern, icon] of WEATHER_ICONS) {
+    if (parts.some((part) => pattern.test(part))) return icon;
   }
   return "🌤️";
 }
@@ -649,12 +629,15 @@ async function fetchWeather() {
 
       // Draw water temp as a flat reference line across the same time range
       const waterTemp = window._latestWaterTemp;
-      if (waterTemp != null && hourlyPoints.length >= 2) {
+      if (waterTemp && hourlyPoints.length >= 2) {
         const firstTime = hourlyPoints[0].x;
         const lastTime = hourlyPoints[hourlyPoints.length - 1].x;
+        tempChart.data.datasets[0].label = daysOld(waterTemp.date) > OLD_READING_DAYS
+          ? `Water Temp on ${waterTemp.date} (°F)`
+          : "Water Temp (°F)";
         tempChart.data.datasets[0].data = [
-          { x: firstTime, y: waterTemp },
-          { x: lastTime, y: waterTemp },
+          { x: firstTime, y: waterTemp.value },
+          { x: lastTime, y: waterTemp.value },
         ];
       }
 
