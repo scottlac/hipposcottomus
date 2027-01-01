@@ -49,9 +49,9 @@ func fetchOpenMeteoDaily(baseURL string, qs string, lat, lon float64) ([]dailyAi
 
 	var body struct {
 		Daily struct {
-			Time []string  `json:"time"`
-			Hi   []float64 `json:"temperature_2m_max"`
-			Lo   []float64 `json:"temperature_2m_min"`
+			Time []string   `json:"time"`
+			Hi   []*float64 `json:"temperature_2m_max"`
+			Lo   []*float64 `json:"temperature_2m_min"`
 		} `json:"daily"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
@@ -67,7 +67,12 @@ func fetchOpenMeteoDaily(baseURL string, qs string, lat, lon float64) ([]dailyAi
 	}
 	out := make([]dailyAirTemp, 0, n)
 	for i := 0; i < n; i++ {
-		out = append(out, dailyAirTemp{Date: body.Daily.Time[i], Hi: body.Daily.Hi[i], Lo: body.Daily.Lo[i]})
+		// Days without data come back as null, which must not turn into 0°F.
+		hi, lo := body.Daily.Hi[i], body.Daily.Lo[i]
+		if hi == nil || lo == nil {
+			continue
+		}
+		out = append(out, dailyAirTemp{Date: body.Daily.Time[i], Hi: *hi, Lo: *lo})
 	}
 	return out, nil
 }
@@ -98,9 +103,14 @@ func mergeDailyByDate(base, override []dailyAirTemp) []dailyAirTemp {
 
 // trailingMeanDailyMean returns the mean of (Hi+Lo)/2 across the windowDays
 // ending at endIdx (inclusive). Returns ok=false if the window can't be
-// filled — caller skips that day.
+// filled, or if days are missing inside it — caller skips that day.
 func trailingMeanDailyMean(daily []dailyAirTemp, endIdx, windowDays int) (float64, bool) {
 	if endIdx < windowDays-1 || endIdx >= len(daily) {
+		return 0, false
+	}
+	first, err1 := time.Parse(time.DateOnly, daily[endIdx-windowDays+1].Date)
+	last, err2 := time.Parse(time.DateOnly, daily[endIdx].Date)
+	if err1 != nil || err2 != nil || !first.AddDate(0, 0, windowDays-1).Equal(last) {
 		return 0, false
 	}
 	var sum float64
@@ -118,8 +128,7 @@ type LakeTempEstimateConfig struct {
 	Key string
 	// Latitude / Longitude — lake centroid.
 	Lat, Lon float64
-	// History receives the rolling-mean values. AddWithDate for backfill,
-	// Add for live updates.
+	// History receives the rolling-mean values.
 	History *History
 	// WindowDays defines the smoothing window. 7 is the well-tested
 	// default for ~10 ft-deep subtropical lakes.
@@ -135,82 +144,81 @@ type LakeTempEstimateConfig struct {
 	RecentPastDays int
 }
 
-// backfillLakeTempEstimate populates ~5 years of estimated water-temp
-// history at startup. Combines the archive endpoint (long history,
-// 5-day lag) with a forecast call (covers the lag plus today).
-func backfillLakeTempEstimate(cfg LakeTempEstimateConfig) {
+// storeTempEstimates writes an estimate for every day in daily that has a full
+// window behind it, and returns how many days that was. Estimates already in
+// history are replaced, so a day worked out from bad or partial air
+// temperatures is put right the next time it is covered.
+func storeTempEstimates(h *History, daily []dailyAirTemp, windowDays int) int {
+	stored := 0
+	for i := range daily {
+		if mean, ok := trailingMeanDailyMean(daily, i, windowDays); ok {
+			h.SetForDate(daily[i].Date, mean)
+			stored++
+		}
+	}
+	return stored
+}
+
+// backfillLakeTempEstimate works out ~5 years of estimated water-temp
+// history. Combines the archive endpoint (long history, 5-day lag) with a
+// forecast call (covers the lag plus today). Returns an error if the archive
+// couldn't be read, in which case only the recent days were covered.
+func backfillLakeTempEstimate(cfg LakeTempEstimateConfig) error {
 	end := time.Now().AddDate(0, 0, -1).Format("2006-01-02")
 	start := time.Now().AddDate(-5, 0, 0).Format("2006-01-02")
 	log.Printf("[%s] Backfilling water-temp estimate from Open-Meteo (%s to %s)...", cfg.Key, start, end)
 
-	archive, err := fetchOpenMeteoDaily(openMeteoArchiveURL,
+	archive, archiveErr := fetchOpenMeteoDaily(openMeteoArchiveURL,
 		fmt.Sprintf("start_date=%s&end_date=%s", start, end), cfg.Lat, cfg.Lon)
-	if err != nil {
-		TrackAPICall(cfg.HealthSource, err)
-		log.Printf("[%s] archive backfill failed: %v", cfg.Key, err)
-		// Don't return — the forecast pull below still covers the recent ~92 days.
-	} else {
-		TrackAPICall(cfg.HealthSource, nil)
+	TrackAPICall(cfg.HealthSource, archiveErr)
+	if archiveErr != nil {
+		log.Printf("[%s] archive backfill failed, will try again: %v", cfg.Key, archiveErr)
 	}
 
 	recent, err := fetchOpenMeteoDaily(openMeteoUVURL,
 		fmt.Sprintf("past_days=%d&forecast_days=1", cfg.RecentPastDays), cfg.Lat, cfg.Lon)
+	TrackAPICall(cfg.HealthSource, err)
 	if err != nil {
-		TrackAPICall(cfg.HealthSource, err)
 		log.Printf("[%s] recent-air backfill failed: %v", cfg.Key, err)
 	}
 
-	daily := mergeDailyByDate(archive, recent)
-	if len(daily) == 0 {
-		log.Printf("[%s] no air-temp data returned; skipping temp-estimate backfill", cfg.Key)
-		return
-	}
-
-	var added int
-	for i := cfg.WindowDays - 1; i < len(daily); i++ {
-		mean, ok := trailingMeanDailyMean(daily, i, cfg.WindowDays)
-		if !ok {
-			continue
-		}
-		cfg.History.AddWithDate(daily[i].Date, mean)
-		added++
-	}
+	stored := storeTempEstimates(cfg.History, mergeDailyByDate(archive, recent), cfg.WindowDays)
 	log.Printf("[%s] Backfilled %d estimated water-temp points (%d-day trailing mean of NWS air temp)",
-		cfg.Key, added, cfg.WindowDays)
+		cfg.Key, stored, cfg.WindowDays)
+	return archiveErr
 }
 
-// updateLakeTempEstimate refreshes today's estimate using the last
+// updateLakeTempEstimate refreshes the newest estimates using the last
 // WindowDays days of air temperatures.
 func updateLakeTempEstimate(cfg LakeTempEstimateConfig) {
 	daily, err := fetchOpenMeteoDaily(openMeteoUVURL,
 		fmt.Sprintf("past_days=%d&forecast_days=1", cfg.WindowDays), cfg.Lat, cfg.Lon)
+	if err == nil && storeTempEstimates(cfg.History, daily, cfg.WindowDays) == 0 {
+		err = fmt.Errorf("no %d days in a row with air temperatures", cfg.WindowDays)
+	}
 	TrackAPICall(cfg.HealthSource, err)
 	if err != nil {
 		log.Printf("[%s] temp-estimate refresh failed: %v", cfg.Key, err)
 		return
 	}
-	if len(daily) < cfg.WindowDays {
-		log.Printf("[%s] only %d days of air temp available, need %d for estimate",
-			cfg.Key, len(daily), cfg.WindowDays)
-		return
+	if pt, ok := cfg.History.Latest(); ok {
+		log.Printf("[%s] Updated water-temp estimate: %.1f °F for %s (%d-day mean of air temp)",
+			cfg.Key, pt.Value, pt.Date, cfg.WindowDays)
 	}
-	mean, ok := trailingMeanDailyMean(daily, len(daily)-1, cfg.WindowDays)
-	if !ok {
-		return
-	}
-	cfg.History.Add(mean)
-	log.Printf("[%s] Updated water-temp estimate: %.1f °F (%d-day mean of air temp)",
-		cfg.Key, mean, cfg.WindowDays)
 }
 
-// lakeTempEstimateLoop refreshes the estimate on PollInterval. Runs
-// forever; the initial refresh happens immediately so the dashboard
-// has a number to render after a cold start.
+// lakeTempEstimateLoop fills in the history, then refreshes the estimate on
+// PollInterval. Runs forever. If the archive can't be reached the backfill is
+// tried again on each refresh until it works.
 func lakeTempEstimateLoop(cfg LakeTempEstimateConfig) {
+	backfilled := backfillLakeTempEstimate(cfg) == nil
 	updateLakeTempEstimate(cfg)
 	ticker := time.NewTicker(cfg.PollInterval)
 	defer ticker.Stop()
 	for range ticker.C {
+		if !backfilled {
+			backfilled = backfillLakeTempEstimate(cfg) == nil
+		}
 		updateLakeTempEstimate(cfg)
 	}
 }

@@ -311,7 +311,6 @@ func handleMinneolaWeather(w http.ResponseWriter, r *http.Request) {
 func InitMinneola(mux *http.ServeMux) {
 	loadMinneolaHistories()
 	minneolaBackfillLevel()
-	minneolaBackfillTempEstimate()
 	minneolaLevelHistory.Sort()
 	minneolaTempHistory.Sort()
 	saveMinneolaHistories()

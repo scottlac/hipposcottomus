@@ -56,8 +56,6 @@ var (
 	conwayHourlyURL   string
 )
 
-// usgsMultiResp and celsiusToFahrenheit are shared with gaston.go.
-
 // conwayRefreshLevel pulls daysBack days of water-level data from the
 // Water Atlas API (Orange County data loggers, Conway Station BCWP) and
 // folds new dates into history. AddWithDate skips duplicates so calling
@@ -301,7 +299,6 @@ func handleConwayWeather(w http.ResponseWriter, r *http.Request) {
 func InitConway(mux *http.ServeMux) {
 	loadConwayHistories()
 	conwayBackfillLevel()
-	conwayBackfillTempEstimate()
 	conwayLevelHistory.Sort()
 	conwayTempHistory.Sort()
 	saveConwayHistories()

@@ -14,5 +14,4 @@ var minneolaTempEstimateConfig = LakeTempEstimateConfig{
 	RecentPastDays: 92,
 }
 
-func minneolaBackfillTempEstimate() { backfillLakeTempEstimate(minneolaTempEstimateConfig) }
-func minneolaTempEstimateLoop()     { lakeTempEstimateLoop(minneolaTempEstimateConfig) }
+func minneolaTempEstimateLoop() { lakeTempEstimateLoop(minneolaTempEstimateConfig) }

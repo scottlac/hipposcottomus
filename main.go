@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -32,11 +33,6 @@ const (
 	// Jordan Lake centroid for UV lookups (lat/lon)
 	jordanLat = 35.73
 	jordanLon = -79.02
-
-	// USGS API for historical water level backfill
-	usgsAPIURL   = "https://waterservices.usgs.gov/nwis/dv/"
-	usgsSiteID   = "02098197" // B. Everett Jordan Lake at Dam
-	usgsParamCD  = "62614"    // Lake surface elevation above NGVD 1929
 
 	// Persistence
 	defaultDataDir   = "/data"
@@ -74,16 +70,21 @@ type History struct {
 	points []DataPoint
 }
 
-func (h *History) Add(val float64) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	today := time.Now().Format("2006-01-02")
-	// If the last entry is for today, update it in place
-	if len(h.points) > 0 && h.points[len(h.points)-1].Date == today {
-		h.points[len(h.points)-1].Value = val
-	} else {
-		h.points = append(h.points, DataPoint{Date: today, Value: val})
+// put stores val under date, keeping the points in date order so that Latest
+// stays right while older days are still being filled in. An existing value is
+// only replaced when overwrite is set. Returns true if anything changed.
+// Callers must hold h.mu.
+func (h *History) put(date string, val float64, overwrite bool) bool {
+	i := sort.Search(len(h.points), func(i int) bool { return h.points[i].Date >= date })
+	if i < len(h.points) && h.points[i].Date == date {
+		if !overwrite || h.points[i].Value == val {
+			return false
+		}
+		h.points[i].Value = val
+		return true
 	}
+	h.points = slices.Insert(h.points, i, DataPoint{Date: date, Value: val})
+	return true
 }
 
 func (h *History) Latest() (DataPoint, bool) {
@@ -93,6 +94,17 @@ func (h *History) Latest() (DataPoint, bool) {
 		return DataPoint{}, false
 	}
 	return h.points[len(h.points)-1], true
+}
+
+// oldReadingDays is how old a reading can be and still describe the lake today.
+// The pages use the same number (OLD_READING_DAYS in app.js).
+const oldReadingDays = 5
+
+// Current returns the newest reading, unless it is too old to go by.
+func (h *History) Current() (DataPoint, bool) {
+	pt, ok := h.Latest()
+	oldest := time.Now().In(etLocation).AddDate(0, 0, -oldReadingDays).Format(time.DateOnly)
+	return pt, ok && pt.Date >= oldest
 }
 
 func (h *History) All() []DataPoint {
@@ -108,12 +120,7 @@ func (h *History) All() []DataPoint {
 func (h *History) AddWithDate(date string, val float64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for _, p := range h.points {
-		if p.Date == date {
-			return
-		}
-	}
-	h.points = append(h.points, DataPoint{Date: date, Value: val})
+	h.put(date, val, false)
 }
 
 // SetForDate upserts a value for the given ISO date, returning true if
@@ -124,41 +131,7 @@ func (h *History) AddWithDate(date string, val float64) {
 func (h *History) SetForDate(date string, val float64) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for i := range h.points {
-		if h.points[i].Date == date {
-			if h.points[i].Value == val {
-				return false
-			}
-			h.points[i].Value = val
-			return true
-		}
-	}
-	h.points = append(h.points, DataPoint{Date: date, Value: val})
-	return true
-}
-
-// RemoveConsecutiveDuplicates drops entries whose value exactly matches
-// the preceding entry's value once history is sorted by date. Idempotent:
-// safe to run on every startup. Used to scrub phantom Saturday/Sunday
-// entries left over from before SetForDate was wired up. Returns the
-// number of points dropped.
-func (h *History) RemoveConsecutiveDuplicates() int {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if len(h.points) < 2 {
-		return 0
-	}
-	out := h.points[:1]
-	dropped := 0
-	for i := 1; i < len(h.points); i++ {
-		if h.points[i].Value == out[len(out)-1].Value {
-			dropped++
-			continue
-		}
-		out = append(out, h.points[i])
-	}
-	h.points = out
-	return dropped
+	return h.put(date, val, true)
 }
 
 // Sort sorts the data points by date ascending.
@@ -205,8 +178,9 @@ func (h *History) LoadFromFile(path string) error {
 		return fmt.Errorf("unmarshalling history: %w", err)
 	}
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	h.points = points
+	h.mu.Unlock()
+	h.Sort() // put relies on date order, and older files may not have it
 	return nil
 }
 
@@ -215,15 +189,30 @@ var (
 	levelHistory = &History{}
 )
 
+// jordanLevelGauge is the USGS gauge at the dam. 00062 is the lake's surface
+// in feet above NGVD 29, the same scale as fullPoolLevel.
+var jordanLevelGauge = usgsGauge{
+	BaseURL: usgsAPIURL,
+	Station: "USGS-02098197",
+	Param:   "00062",
+	History: levelHistory,
+	Source:  "USGS",
+}
+
+// newestGauge reports the newest reading in h, which after a restart is the
+// one saved on disk.
+func newestGauge(name, help string, h *History) prometheus.GaugeFunc {
+	return prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: name, Help: help}, func() float64 {
+		pt, _ := h.Latest()
+		return pt.Value
+	})
+}
+
 var (
-	waterTemp = prometheus.NewGauge(prometheus.GaugeOpts{
-		Name: "jordan_lake_water_temperature_fahrenheit",
-		Help: "Current water temperature of Jordan Lake in degrees Fahrenheit.",
-	})
-	waterLevel = prometheus.NewGauge(prometheus.GaugeOpts{
-		Name: "jordan_lake_water_level_feet",
-		Help: "Current water level (midnight elevation) of Jordan Lake in feet.",
-	})
+	waterTemp = newestGauge("jordan_lake_water_temperature_fahrenheit",
+		"Newest water temperature of Jordan Lake in degrees Fahrenheit.", tempHistory)
+	waterLevel = newestGauge("jordan_lake_water_level_feet",
+		"Newest water level of Jordan Lake in feet.", levelHistory)
 
 	tempRegex  = regexp.MustCompile(`Lake temperature, degrees Fahrenheit=\s*([0-9.]+)`)
 	levelRegex = regexp.MustCompile(`Midnight\s+Elevation\s+Today\s*=\s*([0-9.]+)`)
@@ -240,8 +229,9 @@ func init() {
 	prometheus.MustRegister(waterLevel)
 }
 
-// fetchAndParse downloads the report and returns the last matching
-// temperature and water-level values found in the text.
+// fetchAndParse downloads the Corps report and stores the last water
+// temperature in it. The report's water level is only a stand-in for days the
+// USGS gauge has missed.
 func fetchAndParse() error {
 	// The USACE site uses a government-issued certificate that may not be in
 	// all default CA bundles (e.g. Alpine's). We skip verification for this
@@ -279,7 +269,6 @@ func fetchAndParse() error {
 	// Find ALL matches and use the LAST one to get the most recent valid data,
 	// skipping any asterisk placeholders from partially-updated reports.
 	if temp, ok := lastMatch(tempRegex, text); ok {
-		waterTemp.Set(temp)
 		if tempHistory.SetForDate(reportDate, temp) {
 			saveTempHistory()
 			log.Printf("Updated water temperature: %.1f °F (%s)", temp, reportDate)
@@ -289,11 +278,7 @@ func fetchAndParse() error {
 	}
 
 	if level, ok := lastMatch(levelRegex, text); ok {
-		waterLevel.Set(level)
-		if levelHistory.SetForDate(reportDate, level) {
-			saveLevelHistory()
-			log.Printf("Updated water level: %.2f ft (%s)", level, reportDate)
-		}
+		levelHistory.AddWithDate(reportDate, level)
 	} else {
 		log.Println("Warning: no valid water level found in report")
 	}
@@ -345,111 +330,10 @@ func lastMatch(re *regexp.Regexp, text string) (float64, bool) {
 	return val, true
 }
 
-// --- USGS Historical Backfill ---
-
-// usgsResponse models the USGS Water Services JSON response.
-type usgsResponse struct {
-	Value struct {
-		TimeSeries []struct {
-			Values []struct {
-				Value []struct {
-					DateTime string `json:"dateTime"`
-					Value    string `json:"value"`
-				} `json:"value"`
-			} `json:"values"`
-		} `json:"timeSeries"`
-	} `json:"value"`
-}
-
-// backfillFromUSGS fetches historical daily water level data from the USGS
-// API and pre-populates levelHistory. Fetches up to 5 years of data.
-func backfillFromUSGS() {
-	end := time.Now().Format("2006-01-02")
-	start := time.Now().AddDate(-5, 0, 0).Format("2006-01-02")
-
-	url := fmt.Sprintf("%s?format=json&sites=%s&startDT=%s&endDT=%s&parameterCd=%s&siteStatus=all",
-		usgsAPIURL, usgsSiteID, start, end, usgsParamCD)
-
-	log.Printf("Backfilling water level from USGS (%s to %s)...", start, end)
-
-	client := &http.Client{Timeout: 30 * time.Second}
-	resp, err := client.Get(url)
-	if err != nil {
-		TrackAPICall("USGS", err)
-		log.Printf("Warning: USGS backfill failed (fetch): %v", err)
-		return
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		statusErr := fmt.Errorf("status %d", resp.StatusCode)
-		TrackAPICall("USGS", statusErr)
-		log.Printf("Warning: USGS backfill failed (%v)", statusErr)
-		return
-	}
-
-	var usgs usgsResponse
-	if err := json.NewDecoder(resp.Body).Decode(&usgs); err != nil {
-		TrackAPICall("USGS", err)
-		log.Printf("Warning: USGS backfill failed (decode): %v", err)
-		return
-	}
-
-	count := 0
-	for _, ts := range usgs.Value.TimeSeries {
-		for _, vals := range ts.Values {
-			for _, v := range vals.Value {
-				elevation, err := strconv.ParseFloat(v.Value, 64)
-				if err != nil {
-					continue
-				}
-				date := v.DateTime[:10] // "2026-04-08T00:00:00.000" → "2026-04-08"
-				levelHistory.AddWithDate(date, elevation)
-				count++
-			}
-		}
-	}
-
-	TrackAPICall("USGS", nil)
-	log.Printf("Backfilled %d days of water level history from USGS", count)
-}
-
 // --- Temperature Persistence ---
 
 func tempHistoryPath() string {
 	return filepath.Join(getDataDir(), tempHistoryFile)
-}
-
-// snapshotPreScrub copies src to "<src-without-ext>.pre-scrub<ext>" if
-// (a) src exists and (b) the backup doesn't already exist. Used to
-// preserve the pre-dedup history exactly once. Idempotent on later
-// boots — once the backup is in place we never touch it again.
-func snapshotPreScrub(src string) error {
-	if _, err := os.Stat(src); err != nil {
-		// Nothing to back up (first boot before any persisted history)
-		// — quietly skip.
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return err
-	}
-	ext := filepath.Ext(src)
-	dst := src[:len(src)-len(ext)] + ".pre-scrub" + ext
-	if _, err := os.Stat(dst); err == nil {
-		// Backup already in place — nothing to do.
-		return nil
-	} else if !os.IsNotExist(err) {
-		return err
-	}
-	data, err := os.ReadFile(src)
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(dst, data, 0o644); err != nil {
-		return err
-	}
-	log.Printf("Snapshotted pre-scrub history to %s", dst)
-	return nil
 }
 
 // loadTempHistory loads persisted temperature data from disk.
@@ -660,37 +544,13 @@ func scrapeLoop() {
 }
 
 func main() {
-	// --- Load persisted data & backfill ---
+	// --- Load persisted data ---
 	loadTempHistory()
 	loadLevelHistory()
-	backfillFromUSGS()
-	levelHistory.Sort()
-	tempHistory.Sort()
-	// Scrub leftover phantom entries from before SetForDate was wired up:
-	// USACE doesn't update on weekends/holidays, so the old scrapeLoop
-	// would stamp Friday's value as Saturday's and Sunday's. The scrub
-	// itself is idempotent. Before the FIRST scrub we copy each history
-	// file to a `.pre-scrub.json` companion so we can recover if the
-	// dedup decides to drop something we didn't expect. The backup is
-	// created at most once — once it exists, subsequent boots skip it
-	// (the scrub is a no-op anyway).
-	if err := snapshotPreScrub(tempHistoryPath()); err != nil {
-		log.Printf("[Jordan] could not snapshot temp history before scrub: %v", err)
-	}
-	if err := snapshotPreScrub(levelHistoryPath()); err != nil {
-		log.Printf("[Jordan] could not snapshot level history before scrub: %v", err)
-	}
-	if dropped := tempHistory.RemoveConsecutiveDuplicates(); dropped > 0 {
-		log.Printf("[Jordan] Dropped %d consecutive-duplicate temp points (weekend phantoms)", dropped)
-	}
-	if dropped := levelHistory.RemoveConsecutiveDuplicates(); dropped > 0 {
-		log.Printf("[Jordan] Dropped %d consecutive-duplicate level points (weekend phantoms)", dropped)
-	}
-	saveLevelHistory()
-	saveTempHistory()
 
 	// --- Start background loops ---
 	go scrapeLoop()
+	go jordanLevelGauge.run()
 	go tempPersistLoop()
 	go weatherLoop()
 

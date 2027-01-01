@@ -20,11 +20,11 @@ const DASHBOARD_META = {
 
 const API_META = {
   "USACE":                  { label: "USACE (Jordan Lake report)",          category: "lake" },
-  "USGS":                   { label: "USGS (Jordan Lake DV backfill)",      category: "lake" },
+  "USGS":                   { label: "USGS (Jordan Lake level)",            category: "lake" },
   "NWS-Raleigh":            { label: "NWS Raleigh (Jordan forecast)",       category: "lake" },
   "Anthropic-Blurb-jordan": { label: "Anthropic (Jordan Lake blurb)",       category: "lake" },
-  "USGS-Gaston-IV":         { label: "USGS (Lake Gaston live)",             category: "gaston" },
-  "USGS-Gaston-DV":         { label: "USGS (Lake Gaston DV backfill)",      category: "gaston" },
+  "Dominion-Gaston":        { label: "Dominion Energy (Lake Gaston level)", category: "gaston" },
+  "USGS-Gaston":            { label: "USGS (Roanoke River temp, for Gaston)", category: "gaston" },
   "NWS-Gaston":             { label: "NWS (Lake Gaston forecast)",          category: "gaston" },
   "WaterAtlas-Minneola":    { label: "USF Water Atlas (SJRWMD Minneola levels)", category: "minneola" },
   "NWS-Minneola":           { label: "NWS Melbourne (Minneola forecast)",   category: "minneola" },

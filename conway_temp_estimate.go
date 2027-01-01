@@ -14,5 +14,4 @@ var conwayTempEstimateConfig = LakeTempEstimateConfig{
 	RecentPastDays: 92,
 }
 
-func conwayBackfillTempEstimate() { backfillLakeTempEstimate(conwayTempEstimateConfig) }
-func conwayTempEstimateLoop()     { lakeTempEstimateLoop(conwayTempEstimateConfig) }
+func conwayTempEstimateLoop() { lakeTempEstimateLoop(conwayTempEstimateConfig) }
