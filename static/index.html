@@ -27,12 +27,12 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
-  <link rel="stylesheet" href="style.css?v=5" />
+  <link rel="stylesheet" href="style.css?v=6" />
 </head>
 <body>
   <header>
     <h1>🌊 Jordan Lake Dashboard</h1>
-    <p class="subtitle">Live water conditions · Updated daily</p>
+    <p class="subtitle">Lake level every 15 min · Water temperature daily</p>
   </header>
 
   <main>
@@ -152,15 +152,15 @@
 
   <footer>
     <p>
-      Data source:
-      <a href="https://epec.saw.usace.army.mil/bejrept.txt" target="_blank" rel="noopener">
-        US Army Corps of Engineers – B. Everett Jordan Dam
-      </a>
+      Water level:
+      <a href="https://waterdata.usgs.gov/monitoring-location/USGS-02098197/" target="_blank" rel="noopener">USGS gauge at B. Everett Jordan Dam</a>
+      · Water temperature:
+      <a href="https://epec.saw.usace.army.mil/bejrept.txt" target="_blank" rel="noopener">US Army Corps of Engineers</a>
       · <a href="/metrics">Prometheus Metrics</a>
     </p>
   </footer>
 
-  <script src="app.js?v=5"></script>
+  <script src="app.js?v=6"></script>
   <script>
     try {
       navigator.sendBeacon(

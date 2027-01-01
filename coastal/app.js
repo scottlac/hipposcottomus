@@ -213,18 +213,30 @@ const windChart = new Chart(document.getElementById("windChart"), {
 });
 
 // ===== Weather helpers =====
-const WEATHER_ICONS = {
-  Sunny: "☀️", "Mostly Sunny": "🌤️", "Partly Sunny": "⛅",
-  "Mostly Cloudy": "🌥️", Cloudy: "☁️", "Partly Cloudy": "⛅",
-  "Mostly Clear": "🌙", Clear: "🌙",
-  Rain: "🌧️", "Light Rain": "🌦️", "Chance Rain Showers": "🌦️",
-  "Rain Showers": "🌧️", "Showers And Thunderstorms": "⛈️",
-  Thunderstorms: "⛈️", Snow: "🌨️", Fog: "🌫️", Windy: "💨",
-};
+// Worst weather first, because the first match wins. Sky cover comes last,
+// with "mostly sunny" ahead of "sunny".
+const WEATHER_ICONS = [
+  [/hurricane|tropical storm/, "🌀"],
+  [/thunder|t-storm/, "⛈️"],
+  [/snow|sleet|flurries|blizzard|wintry|\bice\b|freezing (rain|drizzle|spray)/, "🌨️"],
+  [/^(?!.*(chance|light|isolated|scattered)).*(rain|showers)/, "🌧️"],
+  [/rain|showers|drizzle/, "🌦️"],
+  [/fog|haze|smoke/, "🌫️"],
+  [/mostly cloudy/, "🌥️"],
+  [/partly (cloudy|sunny)/, "⛅"],
+  [/mostly sunny/, "🌤️"],
+  [/cloudy/, "☁️"],
+  [/sunny/, "☀️"],
+  [/clear/, "🌙"],
+  [/wind|breezy/, "💨"],
+];
 
+// NWS joins two halves of a day with "then". Each half is matched on its own,
+// so a slight chance of rain in one doesn't soften steady rain in the other.
 function weatherIcon(desc) {
-  for (const [key, icon] of Object.entries(WEATHER_ICONS)) {
-    if (desc.toLowerCase().includes(key.toLowerCase())) return icon;
+  const parts = desc.toLowerCase().split(" then ");
+  for (const [pattern, icon] of WEATHER_ICONS) {
+    if (parts.some((part) => pattern.test(part))) return icon;
   }
   return "🌤️";
 }

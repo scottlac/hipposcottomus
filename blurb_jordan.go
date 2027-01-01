@@ -123,13 +123,13 @@ func jordanSnapshot() string {
 	var sb strings.Builder
 	sb.WriteString("Current Jordan Lake snapshot:\n\n")
 
-	if pt, ok := tempHistory.Latest(); ok {
+	if pt, ok := tempHistory.Current(); ok {
 		fmt.Fprintf(&sb, "Water temperature: %.1f °F (as of %s)\n", pt.Value, pt.Date)
 	} else {
 		sb.WriteString("Water temperature: n/a\n")
 	}
 
-	if pt, ok := levelHistory.Latest(); ok {
+	if pt, ok := levelHistory.Current(); ok {
 		delta := pt.Value - fullPoolLevel
 		fmt.Fprintf(&sb, "Water level: %.2f ft (delta from full pool of %g ft, absolute %.2f ft, as of %s)\n",
 			delta, fullPoolLevel, pt.Value, pt.Date)

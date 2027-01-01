@@ -6,8 +6,8 @@
 
 | Dashboard | Route | Data sources |
 |---|---|---|
-| 🌊 **Jordan Lake** (NC) | [`/lakedashboard/`](https://hipposcottomus.com/lakedashboard/) | Live temp & level scraped from a USACE plain-text report every 15 min, 5-year USGS backfill, NWS weather & wind |
-| 🚤 **Lake Gaston** (NC/VA) | [`/gaston/`](https://hipposcottomus.com/gaston/) | USGS instantaneous-value live readings + daily-value backfill, NWS weather |
+| 🌊 **Jordan Lake** (NC) | [`/lakedashboard/`](https://hipposcottomus.com/lakedashboard/) | Live level from the USGS gauge at the dam with 5 years of history, water temp from a USACE plain-text report, NWS weather & wind |
+| 🚤 **Lake Gaston** (NC/VA) | [`/gaston/`](https://hipposcottomus.com/gaston/) | Dominion Energy's expected level for the day, water temp from a USGS river gauge downstream, NWS weather |
 | 🏝️ **Lake Minneola** (FL) | [`/minneola/`](https://hipposcottomus.com/minneola/) | SJRWMD in-lake station via the USF Water Atlas API, estimated water temp from an air-temp trailing mean, UV index |
 | 🛥️ **Lake Conway** (FL) | [`/conway/`](https://hipposcottomus.com/conway/) | Orange County data-logger station via the USF Water Atlas API, estimated water temp |
 | ⚓ **Ft. Lauderdale Boating** | [`/ftlauderdale/`](https://hipposcottomus.com/ftlauderdale/) | NOAA CO-OPS tides (hi/lo points cosine-interpolated into a smooth curve), live wind and observed-vs-predicted water level from South Port Everglades, water temp from Virginia Key, NWS marine zone forecast with advisory banner, AI summary |
